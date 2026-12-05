@@ -456,26 +456,22 @@ func TestPollStopsWhenContextCancelled(t *testing.T) {
 	}
 }
 
-func TestFetchTruncatesOversizedBody(t *testing.T) {
+func TestFetchRejectsOversizedBody(t *testing.T) {
 	fixture, err := os.ReadFile("testdata/tank.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(fixture)
 		w.Write([]byte("<!--"))
 		w.Write(bytes.Repeat([]byte("x"), maxBodyBytes))
 		w.Write([]byte("-->"))
-		w.Write(fixture)
 	}))
 	defer srv.Close()
 
 	client, _ := newClient()
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
-	doc, err := fetch(client, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := parseTanks(doc); err == nil {
-		t.Fatal("expected content past the size limit to be ignored")
+	if _, err := fetch(client, req); err == nil {
+		t.Fatal("expected error for a response larger than maxBodyBytes")
 	}
 }

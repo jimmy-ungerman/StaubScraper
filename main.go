@@ -77,9 +77,22 @@ func fetch(client *http.Client, req *http.Request) (*goquery.Document, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s %s: status %d", req.Method, req.URL.Path, resp.StatusCode)
 	}
-	doc, err := goquery.NewDocumentFromReader(io.LimitReader(resp.Body, maxBodyBytes))
+	limited := &io.LimitedReader{R: resp.Body, N: maxBodyBytes}
+	doc, err := goquery.NewDocumentFromReader(limited)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", req.URL.Path, err)
+	}
+	// A body that fills the limit may have more behind it; a truncated page
+	// must not be mistaken for the real one.
+	if limited.N == 0 {
+		var extra [1]byte
+		switch _, err := io.ReadFull(resp.Body, extra[:]); err {
+		case nil:
+			return nil, fmt.Errorf("%s %s: response exceeds %d bytes", req.Method, req.URL.Path, maxBodyBytes)
+		case io.EOF:
+		default:
+			return nil, fmt.Errorf("read %s: %w", req.URL.Path, err)
+		}
 	}
 	return doc, nil
 }
@@ -390,7 +403,9 @@ func main() {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -402,5 +417,6 @@ func main() {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-shutdownDone
 	log.Println("Shut down")
 }
