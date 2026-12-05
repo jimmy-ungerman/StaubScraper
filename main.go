@@ -176,7 +176,10 @@ func tankFromExtract(tankName, percentText, gallonsText string) (Tank, error) {
 	if err != nil {
 		return Tank{}, fmt.Errorf("parse gallons: %w", err)
 	}
-	pct, _ := strconv.ParseFloat(percentText, 64)
+	pct, err := strconv.ParseFloat(percentText, 64)
+	if err != nil {
+		return Tank{}, fmt.Errorf("parse percent %q: %w", percentText, err)
+	}
 	return Tank{
 		TankName: name,
 		Gallons:  gallons,

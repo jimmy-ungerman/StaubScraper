@@ -177,6 +177,11 @@ func TestTankFromExtract(t *testing.T) {
 	if _, err := tankFromExtract("House", "10", "tank level unavailable"); err == nil {
 		t.Fatal("expected error when gallons text does not match")
 	}
+	for _, pct := range []string{"", "n/a"} {
+		if _, err := tankFromExtract("House", pct, "Approximately 10 gallons"); err == nil {
+			t.Fatalf("expected error for percent %q", pct)
+		}
+	}
 }
 
 func TestProtectedRoutesRequireToken(t *testing.T) {
