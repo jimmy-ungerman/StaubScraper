@@ -331,7 +331,8 @@ func tokenMatches(got, want string) bool {
 }
 
 func healthcheck(url string) error {
-	resp, err := http.Get(url)
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(url)
 	if err != nil {
 		return err
 	}
@@ -359,10 +360,22 @@ func main() {
 	if os.Getenv("API_TOKEN") == "" {
 		log.Println("API_TOKEN is unset; tank routes will reject requests")
 	}
+	if email == "" || password == "" {
+		log.Println("EMAIL or PASSWORD is unset; scrapes will fail to log in")
+	}
 	go poll()
-	http.HandleFunc("/tanks", tanksHandler)
-	http.HandleFunc("/health", healthHandler)
-	http.HandleFunc("/health/scrape", scrapeHealthHandler)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tanks", tanksHandler)
+	mux.HandleFunc("/health", healthHandler)
+	mux.HandleFunc("/health/scrape", scrapeHealthHandler)
+	srv := &http.Server{
+		Addr:              ":5123",
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	log.Println("Listening on :5123")
-	log.Fatal(http.ListenAndServe(":5123", nil))
+	log.Fatal(srv.ListenAndServe())
 }
