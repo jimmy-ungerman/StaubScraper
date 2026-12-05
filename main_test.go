@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -431,5 +432,50 @@ func TestRefreshKeepsLastGoodDataOnFailure(t *testing.T) {
 	defer cache.RUnlock()
 	if len(cache.data) != 1 || cache.err != "boom" {
 		t.Fatalf("data = %+v, err = %q", cache.data, cache.err)
+	}
+}
+
+func TestPollStopsWhenContextCancelled(t *testing.T) {
+	resetCache(nil, "", time.Time{})
+	ctx, cancel := context.WithCancel(context.Background())
+	scraped := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		poll(ctx, func() ([]Tank, error) {
+			close(scraped)
+			return []Tank{{TankName: "House", Gallons: 1, Percent: 1}}, nil
+		})
+		close(done)
+	}()
+	<-scraped
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("poll did not return after context cancellation")
+	}
+}
+
+func TestFetchTruncatesOversizedBody(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/tank.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("<!--"))
+		w.Write(bytes.Repeat([]byte("x"), maxBodyBytes))
+		w.Write([]byte("-->"))
+		w.Write(fixture)
+	}))
+	defer srv.Close()
+
+	client, _ := newClient()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	doc, err := fetch(client, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseTanks(doc); err == nil {
+		t.Fatal("expected content past the size limit to be ignored")
 	}
 }
