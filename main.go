@@ -243,11 +243,11 @@ func tanksHandler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": "data not yet available, please retry shortly"})
 		return
 	}
-	// Scrape failed but we have stale data — serve it so HA never sees a gap
+	// Scrape failed or the poller stalled but we have old data — serve it so HA never sees a gap
 	json.NewEncoder(w).Encode(map[string]any{
 		"tanks":      cache.data,
 		"updated_at": cache.updatedAt,
-		"stale":      cache.err != "",
+		"stale":      cache.err != "" || time.Since(cache.updatedAt) > scrapeFreshness,
 	})
 }
 

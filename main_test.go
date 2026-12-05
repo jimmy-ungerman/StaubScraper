@@ -184,6 +184,22 @@ func TestTankFromExtract(t *testing.T) {
 	}
 }
 
+func TestTanksMarksOldReadingStaleWithoutError(t *testing.T) {
+	t.Setenv("API_TOKEN", testToken)
+	updated := time.Now().UTC().Add(-scrapeFreshness - time.Minute)
+	resetCache([]Tank{{TankName: "House", Gallons: 1200, Percent: 40}}, "", updated)
+
+	rr := httptest.NewRecorder()
+	tanksHandler(rr, authedRequest(http.MethodGet, "/tanks"))
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rr.Code)
+	}
+	if body := decodeJSON(t, rr); body["stale"] != true {
+		t.Fatalf("stale = %#v, want true", body["stale"])
+	}
+}
+
 func TestProtectedRoutesRequireToken(t *testing.T) {
 	resetCache([]Tank{{TankName: "House", Gallons: 1200, Percent: 40}}, "", time.Now().UTC())
 	routes := []struct {
