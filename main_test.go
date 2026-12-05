@@ -392,3 +392,28 @@ func TestScrapeBadCredentials(t *testing.T) {
 		t.Fatalf("err = %v, want errLoginRequired", err)
 	}
 }
+
+func TestNextDelay(t *testing.T) {
+	want := []time.Duration{pollInterval, time.Minute, 5 * time.Minute, 15 * time.Minute, pollInterval, pollInterval}
+	for failures, w := range want {
+		if got := nextDelay(failures); got != w {
+			t.Errorf("nextDelay(%d) = %v, want %v", failures, got, w)
+		}
+	}
+}
+
+func TestRefreshKeepsLastGoodDataOnFailure(t *testing.T) {
+	resetCache(nil, "", time.Time{})
+	good := []Tank{{TankName: "House", Gallons: 100, Percent: 10}}
+	if !refresh(func() ([]Tank, error) { return good, nil }) {
+		t.Fatal("expected success")
+	}
+	if refresh(func() ([]Tank, error) { return nil, errors.New("boom") }) {
+		t.Fatal("expected failure")
+	}
+	cache.RLock()
+	defer cache.RUnlock()
+	if len(cache.data) != 1 || cache.err != "boom" {
+		t.Fatalf("data = %+v, err = %q", cache.data, cache.err)
+	}
+}

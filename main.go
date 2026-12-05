@@ -187,22 +187,45 @@ func tankFromExtract(tankName, percentText, gallonsText string) (Tank, error) {
 	}, nil
 }
 
+// retryDelays are the waits after consecutive failed scrapes, before falling
+// back to pollInterval.
+var retryDelays = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+// nextDelay returns how long to wait given the number of consecutive failures.
+func nextDelay(failures int) time.Duration {
+	if failures > 0 && failures <= len(retryDelays) {
+		return retryDelays[failures-1]
+	}
+	return pollInterval
+}
+
+// refresh runs one scrape and records the result in the cache. It reports
+// whether the scrape succeeded.
+func refresh(scrape func() ([]Tank, error)) bool {
+	tanks, err := scrape()
+	cache.Lock()
+	defer cache.Unlock()
+	if err != nil {
+		cache.err = err.Error()
+		log.Printf("scrape failed: %v", err)
+		return false
+	}
+	cache.data = tanks
+	cache.err = ""
+	cache.updatedAt = time.Now().UTC()
+	log.Printf("cache updated: %+v", tanks)
+	return true
+}
+
 func poll() {
-	ticker := time.NewTicker(pollInterval)
+	failures := 0
 	for {
-		tanks, err := scrape()
-		cache.Lock()
-		if err != nil {
-			cache.err = err.Error()
-			log.Printf("scrape failed: %v", err)
+		if refresh(scrape) {
+			failures = 0
 		} else {
-			cache.data = tanks
-			cache.err = ""
-			cache.updatedAt = time.Now().UTC()
-			log.Printf("cache updated: %+v", tanks)
+			failures++
 		}
-		cache.Unlock()
-		<-ticker.C
+		time.Sleep(nextDelay(failures))
 	}
 }
 
