@@ -1,21 +1,25 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/signal"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/PuerkitoBio/goquery"
@@ -23,6 +27,9 @@ import (
 
 const (
 	userAgent = "staubscrape (+https://github.com/jimmy-ungerman/staubScrape)"
+
+	// maxBodyBytes bounds how much of a portal response is parsed.
+	maxBodyBytes = 5 << 20
 
 	pollInterval    = 2 * time.Hour
 	scrapeFreshness = pollInterval + 15*time.Minute
@@ -70,9 +77,22 @@ func fetch(client *http.Client, req *http.Request) (*goquery.Document, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s %s: status %d", req.Method, req.URL.Path, resp.StatusCode)
 	}
-	doc, err := goquery.NewDocumentFromReader(resp.Body)
+	limited := &io.LimitedReader{R: resp.Body, N: maxBodyBytes}
+	doc, err := goquery.NewDocumentFromReader(limited)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", req.URL.Path, err)
+	}
+	// A body that fills the limit may have more behind it; a truncated page
+	// must not be mistaken for the real one.
+	if limited.N == 0 {
+		var extra [1]byte
+		switch _, err := io.ReadFull(resp.Body, extra[:]); err {
+		case nil:
+			return nil, fmt.Errorf("%s %s: response exceeds %d bytes", req.Method, req.URL.Path, maxBodyBytes)
+		case io.EOF:
+		default:
+			return nil, fmt.Errorf("read %s: %w", req.URL.Path, err)
+		}
 	}
 	return doc, nil
 }
@@ -217,7 +237,8 @@ func refresh(scrape func() ([]Tank, error)) bool {
 	return true
 }
 
-func poll() {
+// poll scrapes until ctx is cancelled.
+func poll(ctx context.Context, scrape func() ([]Tank, error)) {
 	failures := 0
 	for {
 		if refresh(scrape) {
@@ -225,7 +246,11 @@ func poll() {
 		} else {
 			failures++
 		}
-		time.Sleep(nextDelay(failures))
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(nextDelay(failures)):
+		}
 	}
 }
 
@@ -363,7 +388,9 @@ func main() {
 	if email == "" || password == "" {
 		log.Println("EMAIL or PASSWORD is unset; scrapes will fail to log in")
 	}
-	go poll()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	go poll(ctx, scrape)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/tanks", tanksHandler)
 	mux.HandleFunc("/health", healthHandler)
@@ -376,6 +403,20 @@ func main() {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
+	}()
 	log.Println("Listening on :5123")
-	log.Fatal(srv.ListenAndServe())
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-shutdownDone
+	log.Println("Shut down")
 }
