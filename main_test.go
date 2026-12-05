@@ -475,3 +475,14 @@ func TestFetchRejectsOversizedBody(t *testing.T) {
 		t.Fatal("expected error for a response larger than maxBodyBytes")
 	}
 }
+
+func TestListenPort(t *testing.T) {
+	t.Setenv("PORT", "")
+	if got := listenPort(); got != "5123" {
+		t.Fatalf("default port = %q, want 5123", got)
+	}
+	t.Setenv("PORT", "8080")
+	if got := listenPort(); got != "8080" {
+		t.Fatalf("port = %q, want 8080", got)
+	}
+}
