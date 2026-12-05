@@ -57,6 +57,14 @@ var cache struct {
 
 var errLoginRequired = errors.New("not logged in; check EMAIL and PASSWORD")
 
+// listenPort is the port the server binds and the health subcommand probes.
+func listenPort() string {
+	if p := os.Getenv("PORT"); p != "" {
+		return p
+	}
+	return "5123"
+}
+
 func newClient() (*http.Client, error) {
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -65,8 +73,9 @@ func newClient() (*http.Client, error) {
 	return &http.Client{Jar: jar, Timeout: 30 * time.Second}, nil
 }
 
-// fetch requests a page and parses it. A page that still shows the login form
-// means the session was never established or has expired.
+// fetch requests a page and parses it. Callers check isLoginPage on the result:
+// a page that still shows the login form means the session was never
+// established or has expired.
 func fetch(client *http.Client, req *http.Request) (*goquery.Document, error) {
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
@@ -376,7 +385,7 @@ func healthcheck(url string) error {
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "health" {
-		if err := healthcheck("http://127.0.0.1:5123/health"); err != nil {
+		if err := healthcheck("http://127.0.0.1:" + listenPort() + "/health"); err != nil {
 			log.Printf("health check: %v", err)
 			os.Exit(1)
 		}
@@ -396,7 +405,7 @@ func main() {
 	mux.HandleFunc("/health", healthHandler)
 	mux.HandleFunc("/health/scrape", scrapeHealthHandler)
 	srv := &http.Server{
-		Addr:              ":5123",
+		Addr:              ":" + listenPort(),
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -413,7 +422,7 @@ func main() {
 			log.Printf("shutdown: %v", err)
 		}
 	}()
-	log.Println("Listening on :5123")
+	log.Println("Listening on :" + listenPort())
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
