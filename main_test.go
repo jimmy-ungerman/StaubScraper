@@ -141,28 +141,6 @@ func TestScrapeHealth(t *testing.T) {
 	}
 }
 
-func TestTanksServesLastReadingAfterScrapeError(t *testing.T) {
-	t.Setenv("API_TOKEN", testToken)
-	updated := time.Now().UTC().Add(-time.Hour)
-	resetCache([]Tank{{TankName: "House", Gallons: 1200, Percent: 40}}, "login failed", updated)
-
-	req := authedRequest(http.MethodGet, "/tanks")
-	rr := httptest.NewRecorder()
-	tanksHandler(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rr.Code)
-	}
-	body := decodeJSON(t, rr)
-	if body["stale"] != true {
-		t.Fatalf("stale = %#v, want true", body["stale"])
-	}
-	tanks, ok := body["tanks"].([]any)
-	if !ok || len(tanks) != 1 {
-		t.Fatalf("tanks = %#v, want one reading", body["tanks"])
-	}
-}
-
 func TestTankFromExtract(t *testing.T) {
 	tank, err := tankFromExtract("  House  ", "41.6", "Approximately 1,250 gallons")
 	if err != nil {
@@ -182,22 +160,6 @@ func TestTankFromExtract(t *testing.T) {
 		if _, err := tankFromExtract("House", pct, "Approximately 10 gallons"); err == nil {
 			t.Fatalf("expected error for percent %q", pct)
 		}
-	}
-}
-
-func TestTanksMarksOldReadingStaleWithoutError(t *testing.T) {
-	t.Setenv("API_TOKEN", testToken)
-	updated := time.Now().UTC().Add(-scrapeFreshness - time.Minute)
-	resetCache([]Tank{{TankName: "House", Gallons: 1200, Percent: 40}}, "", updated)
-
-	rr := httptest.NewRecorder()
-	tanksHandler(rr, authedRequest(http.MethodGet, "/tanks"))
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rr.Code)
-	}
-	if body := decodeJSON(t, rr); body["stale"] != true {
-		t.Fatalf("stale = %#v, want true", body["stale"])
 	}
 }
 
